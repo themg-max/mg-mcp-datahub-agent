@@ -472,15 +472,21 @@ export async function runLocalOssReadonlyValidation(
         runtime_retrieval_status: 'VERIFIED_LOCAL_ONLY',
         human_approval_required: true,
       },
-      local_auth: {
-        local_token_present: options.localAuthMeta?.local_token_present ?? true,
-        local_token_provenance:
-          options.localAuthMeta?.local_token_provenance ??
-          'local_datahubenv_gms_localhost_8080_jwt',
-        human_use_authorization:
-          options.localAuthMeta?.human_use_authorization ?? 'APPROVED',
-        persistence: 'NONE',
-      },
+      local_auth: (() => {
+        // Determine local token presence truthfully from injected options or environment.
+        const envToken = (env.DATAHUB_GMS_TOKEN || '').trim();
+        const tokenPresent =
+          options.localAuthMeta?.local_token_present ?? (envToken !== '');
+        const tokenProvenance =
+          options.localAuthMeta?.local_token_provenance ?? (tokenPresent ? 'local_datahubenv_gms_localhost_8080_jwt' : 'none');
+        const humanUse = options.localAuthMeta?.human_use_authorization ?? (tokenPresent ? 'APPROVED' : 'NOT_REQUESTED');
+        return {
+          local_token_present: tokenPresent,
+          local_token_provenance: tokenProvenance,
+          human_use_authorization: humanUse,
+          persistence: 'NONE' as const,
+        };
+      })(),
       metadata_call_count: session.metadata_call_count,
       ...safetyDefaults(),
       unknowns: baseUnknowns([

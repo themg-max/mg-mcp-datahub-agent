@@ -369,6 +369,33 @@ test('mock local server: initialize + tools/list + exactly one read → PASS', a
   }
 });
 
+test('mock local server: tokenless HTTP Mode B proof reflects no local token', async () => {
+  const mock = await startMockLocalMcp({ mode: 'readonly' });
+  try {
+    // Do not provide DATAHUB_GMS_TOKEN and do not pass localAuthMeta — proof must reflect tokenless state
+    const proof = await runLocalOssReadonlyValidation({
+      repoRoot,
+      env: {
+        DATAHUB_LOCAL_MCP_ALLOW: 'true',
+        DATAHUB_LOCAL_MCP_URL: mock.endpoint,
+        // DATAHUB_GMS_TOKEN intentionally omitted to simulate tokenless quickstart
+      },
+      environmentMeta: {
+        gms_health: 'healthy',
+        frontend_health: 'unhealthy_without_compose_mutation',
+        mcp_package_version: '0.6.0',
+      },
+    });
+    assert.equal(proof.status, 'PASS');
+    // Token must be reported as not present when not provided
+    assert.equal(proof.local_auth.local_token_present, false);
+    assert.equal(proof.local_auth.local_token_provenance, 'none');
+    assert.equal(proof.local_auth.human_use_authorization, 'NOT_REQUESTED');
+  } finally {
+    await mock.close();
+  }
+});
+
 test('tools/list write-only inventory → BLOCKED NO_VERIFIED_READONLY_TOOL', async () => {
   const mock = await startMockLocalMcp({ mode: 'write-only' });
   try {
