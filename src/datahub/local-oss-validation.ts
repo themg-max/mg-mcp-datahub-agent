@@ -17,6 +17,7 @@ import {
 import {
   buildLocalOssWorkPacket,
   normalizeLocalOssRetrieval,
+  type AuthorityClassification,
   type LocalOssAuthority,
 } from './context-adapter.js';
 import {
@@ -97,7 +98,7 @@ export interface LocalOssProofSummary {
     packet_content_digest: string | null;
     artifact_sha256: string | null;
   };
-  authority: LocalOssAuthority & {
+  authority: (LocalOssAuthority | AuthorityClassification) & {
     human_approval_required: true;
   };
   local_auth: {
@@ -214,20 +215,69 @@ function safetyDefaults(): Pick<
   };
 }
 
+/**
+ * Resolve local auth metadata once for PASS / BLOCKED / FAIL paths.
+ *
+ * Credential presence is derived from explicit injection or DATAHUB_GMS_TOKEN.
+ * Human-use authorization is NEVER inferred from token presence — default
+ * remains NOT_REQUESTED unless explicitly injected as APPROVED/DENIED.
+ * Never includes token values.
+ */
+export function resolveLocalAuthMeta(
+  env: LocalOssMcpEnv,
+  injected?: Partial<LocalOssProofSummary['local_auth']>,
+): LocalOssProofSummary['local_auth'] {
+  const envTokenPresent = (env.DATAHUB_GMS_TOKEN || '').trim() !== '';
+  const local_token_present = injected?.local_token_present ?? envTokenPresent;
+  const local_token_provenance =
+    injected?.local_token_provenance ??
+    (local_token_present ? 'env:DATAHUB_GMS_TOKEN' : 'none');
+  const human_use_authorization = injected?.human_use_authorization ?? 'NOT_REQUESTED';
+  return {
+    local_token_present,
+    local_token_provenance,
+    human_use_authorization,
+    persistence: 'NONE',
+  };
+}
+
+/** Authority for attempts that did not complete a verified attributable retrieval. */
+function unresolvedLocalOssAuthority(): AuthorityClassification & {
+  human_approval_required: true;
+} {
+  return {
+    record_status: 'LOCAL_OSS_MCP_LIVE_READ',
+    // Binding/runtime verification requires a successful attributable retrieval.
+    source_binding_status: 'LOCALLY_MATERIALIZED',
+    consumer_eligibility: 'PROPOSED',
+    runtime_retrieval_status: 'UNKNOWN',
+    human_approval_required: true,
+  };
+}
+
 export function buildBlockedLocalOssProof(args: {
   now: Date;
   code: string;
   errors: string[];
   envMeta?: Partial<LocalOssProofSummary['environment']>;
-  localAuth?: Partial<LocalOssProofSummary['local_auth']>;
+  localAuth?: Partial<LocalOssProofSummary['local_auth']> | LocalOssProofSummary['local_auth'];
   session?: LocalOssSession | null;
   selected?: SelectedLocalTool | null;
   extra_unknowns?: string[];
   notes?: string[];
   metadata_call_count?: number;
+  /** When true, emit FAIL status (unexpected error) instead of BLOCKED. */
+  asFail?: boolean;
 }): LocalOssProofSummary {
+  const outcome: LocalOssValidationStatus = args.asFail ? 'FAIL' : 'BLOCKED';
+  const local_auth: LocalOssProofSummary['local_auth'] = {
+    local_token_present: args.localAuth?.local_token_present ?? false,
+    local_token_provenance: args.localAuth?.local_token_provenance ?? 'none',
+    human_use_authorization: args.localAuth?.human_use_authorization ?? 'NOT_REQUESTED',
+    persistence: 'NONE',
+  };
   return {
-    status: 'BLOCKED',
+    status: outcome,
     harness_class: LOCAL_OSS_HARNESS_CLASS,
     captured_at: args.now.toISOString(),
     environment: {
@@ -278,33 +328,25 @@ export function buildBlockedLocalOssProof(args: {
       packet_content_digest: null,
       artifact_sha256: null,
     },
-    authority: {
-      record_status: 'LOCAL_OSS_MCP_LIVE_READ',
-      source_binding_status: 'LOCAL_OSS_MCP_VERIFIED',
-      consumer_eligibility: 'PROPOSED',
-      runtime_retrieval_status: 'VERIFIED_LOCAL_ONLY',
-      human_approval_required: true,
-    },
-    local_auth: {
-      local_token_present: args.localAuth?.local_token_present ?? false,
-      local_token_provenance: args.localAuth?.local_token_provenance ?? 'UNKNOWN',
-      human_use_authorization: args.localAuth?.human_use_authorization ?? 'NOT_REQUESTED',
-      persistence: 'NONE',
-    },
+    authority: unresolvedLocalOssAuthority(),
+    local_auth,
     metadata_call_count: args.metadata_call_count ?? args.session?.metadata_call_count ?? 0,
     ...safetyDefaults(),
     unknowns: baseUnknowns(args.extra_unknowns),
     validation_result: {
       ok: false,
-      outcome: 'BLOCKED',
+      outcome,
       errors: args.errors,
       fail_closed_code: args.code,
     },
     notes: [
       'Local DataHub OSS official MCP read-only validation path.',
-      'Fail-closed BLOCKED is an acceptable stop condition.',
+      outcome === 'BLOCKED'
+        ? 'Fail-closed BLOCKED is an acceptable stop condition.'
+        : 'Unexpected FAIL during local OSS validation.',
       'No credentials, tokens, or secrets are included in this proof.',
       'Recorded --mode=fixture|mcp harness remains non-live and unchanged.',
+      'Blocked/failed attempts do not claim VERIFIED_LOCAL_ONLY runtime retrieval.',
       ...(args.notes ?? []),
     ],
   };
@@ -316,6 +358,8 @@ export async function runLocalOssReadonlyValidation(
   const nowFn = options.now ?? (() => new Date());
   const now = nowFn();
   const env = options.env ?? (process.env as LocalOssMcpEnv);
+  // Resolve once so PASS / BLOCKED / FAIL agree on credential + human-auth state.
+  const localAuth = resolveLocalAuthMeta(env, options.localAuthMeta);
 
   let session: LocalOssSession | null = options.sessionOverride ?? null;
   let ownsSession = false;
@@ -424,8 +468,8 @@ export async function runLocalOssReadonlyValidation(
           options.environmentMeta?.modification_scope ??
           'start existing quickstart services only',
         gms_health: options.environmentMeta?.gms_health ?? 'healthy',
-        frontend_health:
-          options.environmentMeta?.frontend_health ?? 'unhealthy_without_compose_mutation',
+        // Harness does not probe frontend health unless operator injects it.
+        frontend_health: options.environmentMeta?.frontend_health ?? 'UNKNOWN',
         mcp_package: options.environmentMeta?.mcp_package ?? 'mcp-server-datahub',
         mcp_package_version: options.environmentMeta?.mcp_package_version ?? '0.6.0',
       },
@@ -472,15 +516,7 @@ export async function runLocalOssReadonlyValidation(
         runtime_retrieval_status: 'VERIFIED_LOCAL_ONLY',
         human_approval_required: true,
       },
-      local_auth: {
-        local_token_present: options.localAuthMeta?.local_token_present ?? true,
-        local_token_provenance:
-          options.localAuthMeta?.local_token_provenance ??
-          'local_datahubenv_gms_localhost_8080_jwt',
-        human_use_authorization:
-          options.localAuthMeta?.human_use_authorization ?? 'APPROVED',
-        persistence: 'NONE',
-      },
+      local_auth: localAuth,
       metadata_call_count: session.metadata_call_count,
       ...safetyDefaults(),
       unknowns: baseUnknowns([
@@ -516,11 +552,11 @@ export async function runLocalOssReadonlyValidation(
         code: error.code,
         errors: [error.message],
         metadata_call_count: session?.metadata_call_count ?? 0,
+        localAuth,
         extra_unknowns: [`fail_closed_code=${error.code}`],
         notes: ['Blocked by local OSS MCP fail-closed guard.'],
       };
       if (options.environmentMeta !== undefined) blockedArgs.envMeta = options.environmentMeta;
-      if (options.localAuthMeta !== undefined) blockedArgs.localAuth = options.localAuthMeta;
       if (session) blockedArgs.session = session;
       return buildBlockedLocalOssProof(blockedArgs);
     }
@@ -529,10 +565,11 @@ export async function runLocalOssReadonlyValidation(
       code: 'FAIL',
       errors: [error instanceof Error ? error.message : String(error)],
       metadata_call_count: session?.metadata_call_count ?? 0,
+      localAuth,
+      asFail: true,
       notes: ['Unexpected failure during local OSS validation.'],
     };
     if (options.environmentMeta !== undefined) failArgs.envMeta = options.environmentMeta;
-    if (options.localAuthMeta !== undefined) failArgs.localAuth = options.localAuthMeta;
     if (session) failArgs.session = session;
     return buildBlockedLocalOssProof(failArgs);
   } finally {
@@ -574,8 +611,16 @@ export function writeLocalOssProof(
   return { path: abs, sha256: sha256Hex(text), text, written: true };
 }
 
+/**
+ * Shell contract for Mode B:
+ * - PASS → 0
+ * - intentional allow-gate BLOCKED (LOCAL_NOT_ALLOWED) → 3
+ * - other attempted Mode B BLOCKED (network/setup/catalog/tool) → 2
+ * - FAIL → 1
+ */
 export function localOssExitCode(proof: LocalOssProofSummary): number {
   if (proof.status === 'PASS') return 0;
+  if (proof.status === 'FAIL') return 1;
   if (proof.status === 'BLOCKED') {
     if (
       proof.validation_result.fail_closed_code === 'LOCAL_NOT_ALLOWED' ||
@@ -583,7 +628,7 @@ export function localOssExitCode(proof: LocalOssProofSummary): number {
     ) {
       return 3;
     }
-    return 0;
+    return 2;
   }
   return 1;
 }
