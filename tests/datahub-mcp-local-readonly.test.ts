@@ -27,6 +27,7 @@ import {
   localOssExitCode,
   mapLiveMetadataToContent,
   parseLocalOssProof,
+  resolveLocalAuthMeta,
   runLocalOssReadonlyValidation,
   writeLocalOssProof,
 } from '../src/datahub/local-oss-validation.js';
@@ -243,6 +244,12 @@ test('missing allow → LOCAL_NOT_ALLOWED blocked proof exit 3', async () => {
   assert.equal(proof.retrieval.executed, false);
   assert.equal(proof.metadata_call_count, 0);
   assert.equal(localOssExitCode(proof), 3);
+  // Blocked allow-gate must not claim live runtime verification.
+  assert.equal(proof.authority.runtime_retrieval_status, 'UNKNOWN');
+  assert.notEqual(proof.authority.source_binding_status, 'LOCAL_OSS_MCP_VERIFIED');
+  assert.equal(proof.local_auth.local_token_present, false);
+  assert.equal(proof.local_auth.local_token_provenance, 'none');
+  assert.equal(proof.local_auth.human_use_authorization, 'NOT_REQUESTED');
 });
 
 test('spawn path missing GMS URL blocked before call', async () => {
@@ -259,6 +266,11 @@ test('spawn path missing GMS URL blocked before call', async () => {
   assert.equal(proof.validation_result.fail_closed_code, 'BLOCKED_LOCAL_GMS_UNAVAILABLE');
   assert.equal(proof.retrieval.executed, false);
   assert.equal(proof.metadata_call_count, 0);
+  assert.equal(localOssExitCode(proof), 2);
+  assert.equal(proof.authority.runtime_retrieval_status, 'UNKNOWN');
+  assert.equal(proof.local_auth.local_token_present, true);
+  // Token presence must not imply human approval.
+  assert.equal(proof.local_auth.human_use_authorization, 'NOT_REQUESTED');
 });
 
 test('spawn path missing GMS token blocked before call', async () => {
@@ -273,6 +285,31 @@ test('spawn path missing GMS token blocked before call', async () => {
   assert.equal(proof.status, 'BLOCKED');
   assert.equal(proof.validation_result.fail_closed_code, 'BLOCKED_LOCAL_GMS_AUTH');
   assert.equal(proof.retrieval.executed, false);
+  assert.equal(localOssExitCode(proof), 2);
+  assert.equal(proof.authority.runtime_retrieval_status, 'UNKNOWN');
+  assert.equal(proof.local_auth.local_token_present, false);
+  assert.equal(proof.local_auth.local_token_provenance, 'none');
+  assert.equal(proof.local_auth.human_use_authorization, 'NOT_REQUESTED');
+});
+
+test('resolveLocalAuthMeta separates credential presence from human authorization', () => {
+  const tokenless = resolveLocalAuthMeta({});
+  assert.equal(tokenless.local_token_present, false);
+  assert.equal(tokenless.local_token_provenance, 'none');
+  assert.equal(tokenless.human_use_authorization, 'NOT_REQUESTED');
+
+  const withToken = resolveLocalAuthMeta({ DATAHUB_GMS_TOKEN: 'not-a-real-secret' });
+  assert.equal(withToken.local_token_present, true);
+  assert.equal(withToken.local_token_provenance, 'env:DATAHUB_GMS_TOKEN');
+  // Presence of a credential is not human approval.
+  assert.equal(withToken.human_use_authorization, 'NOT_REQUESTED');
+
+  const approved = resolveLocalAuthMeta(
+    { DATAHUB_GMS_TOKEN: 'not-a-real-secret' },
+    { human_use_authorization: 'APPROVED' },
+  );
+  assert.equal(approved.local_token_present, true);
+  assert.equal(approved.human_use_authorization, 'APPROVED');
 });
 
 test('connectLocalOssMcp throws LOCAL_NOT_ALLOWED without allow', async () => {
@@ -350,6 +387,7 @@ test('mock local server: initialize + tools/list + exactly one read → PASS', a
     assert.equal(proof.retrieval.executed, true);
     assert.match(proof.retrieval.entity_identity || '', /^urn:li:dataset:/);
     assert.equal(proof.authority.runtime_retrieval_status, 'VERIFIED_LOCAL_ONLY');
+    assert.equal(proof.authority.source_binding_status, 'LOCAL_OSS_MCP_VERIFIED');
     assert.equal(proof.authority.human_approval_required, true);
     assert.equal(proof.authority.consumer_eligibility, 'PROPOSED');
     assert.equal(proof.metadata_call_count, 1);
@@ -357,6 +395,9 @@ test('mock local server: initialize + tools/list + exactly one read → PASS', a
     assert.equal(proof.production_activation, false);
     assert.equal(proof.managed_cloud_oauth, false);
     assert.equal(proof.datahub_writes, false);
+    assert.equal(proof.local_auth.local_token_present, true);
+    assert.equal(proof.local_auth.human_use_authorization, 'APPROVED');
+    assert.equal(proof.environment.frontend_health, 'unhealthy_without_compose_mutation');
     assert.ok(proof.digests.content_digest);
     assert.ok(proof.digests.normalized_record_digest);
     assert.ok(proof.digests.packet_content_digest);
@@ -364,6 +405,59 @@ test('mock local server: initialize + tools/list + exactly one read → PASS', a
     assert.notEqual(proof.digests.packet_content_digest, proof.digests.artifact_sha256);
     parseLocalOssProof(proof);
     assert.equal(localOssExitCode(proof), 0);
+  } finally {
+    await mock.close();
+  }
+});
+
+test('mock local server: tokenless HTTP Mode B proof reflects no local token', async () => {
+  const mock = await startMockLocalMcp({ mode: 'readonly' });
+  try {
+    // Stock local DataHub OSS may run with metadata-service auth disabled.
+    // Do not provide DATAHUB_GMS_TOKEN and do not pass localAuthMeta.
+    const proof = await runLocalOssReadonlyValidation({
+      repoRoot,
+      env: {
+        DATAHUB_LOCAL_MCP_ALLOW: 'true',
+        DATAHUB_LOCAL_MCP_URL: mock.endpoint,
+        // DATAHUB_GMS_TOKEN intentionally omitted
+      },
+      environmentMeta: {
+        gms_health: 'healthy',
+        mcp_package_version: '0.6.0',
+      },
+    });
+    assert.equal(proof.status, 'PASS');
+    assert.equal(proof.local_auth.local_token_present, false);
+    assert.equal(proof.local_auth.local_token_provenance, 'none');
+    assert.equal(proof.local_auth.human_use_authorization, 'NOT_REQUESTED');
+    assert.equal(proof.environment.frontend_health, 'UNKNOWN');
+    assert.equal(proof.authority.runtime_retrieval_status, 'VERIFIED_LOCAL_ONLY');
+    assert.equal(proof.metadata_call_count, 1);
+    assert.equal(localOssExitCode(proof), 0);
+    parseLocalOssProof(proof);
+  } finally {
+    await mock.close();
+  }
+});
+
+test('mock local server: token present without injected human auth stays NOT_REQUESTED', async () => {
+  const mock = await startMockLocalMcp({ mode: 'readonly' });
+  try {
+    const proof = await runLocalOssReadonlyValidation({
+      repoRoot,
+      env: {
+        DATAHUB_LOCAL_MCP_ALLOW: 'true',
+        DATAHUB_LOCAL_MCP_URL: mock.endpoint,
+        DATAHUB_GMS_TOKEN: 'placeholder-not-a-secret',
+      },
+    });
+    assert.equal(proof.status, 'PASS');
+    assert.equal(proof.local_auth.local_token_present, true);
+    assert.equal(proof.local_auth.local_token_provenance, 'env:DATAHUB_GMS_TOKEN');
+    assert.equal(proof.local_auth.human_use_authorization, 'NOT_REQUESTED');
+    // Never embed the token value in proof text.
+    assert.equal(JSON.stringify(proof).includes('placeholder-not-a-secret'), false);
   } finally {
     await mock.close();
   }
@@ -383,6 +477,11 @@ test('tools/list write-only inventory → BLOCKED NO_VERIFIED_READONLY_TOOL', as
     assert.equal(proof.validation_result.fail_closed_code, 'NO_VERIFIED_READONLY_TOOL');
     assert.equal(proof.retrieval.executed, false);
     assert.equal(mock.callCount.toolsCall, 0);
+    assert.equal(localOssExitCode(proof), 2);
+    assert.equal(proof.authority.runtime_retrieval_status, 'UNKNOWN');
+    assert.notEqual(proof.authority.source_binding_status, 'LOCAL_OSS_MCP_VERIFIED');
+    assert.equal(proof.local_auth.local_token_present, false);
+    assert.equal(proof.local_auth.human_use_authorization, 'NOT_REQUESTED');
   } finally {
     await mock.close();
   }
@@ -404,6 +503,8 @@ test('missing entity attribution fails closed as empty catalog', async () => {
         proof.validation_result.fail_closed_code === 'ATTRIBUTION_UNPROVEN',
     );
     assert.equal(proof.metadata_call_count, 1);
+    assert.equal(localOssExitCode(proof), 2);
+    assert.equal(proof.authority.runtime_retrieval_status, 'UNKNOWN');
   } finally {
     await mock.close();
   }

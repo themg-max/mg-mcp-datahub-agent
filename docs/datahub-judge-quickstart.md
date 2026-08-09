@@ -161,23 +161,32 @@ Expected:
 
 ### Explicit allow — real local official MCP over HTTP (operator-owned stack)
 
+Stock local DataHub OSS often runs with **metadata-service token authentication
+disabled**. In that configuration `DATAHUB_GMS_TOKEN` is **not required**. If your
+local GMS has metadata-service authentication enabled, provide a local token via the
+environment only. Never commit, print, or pass tokens on argv.
+
+HTTP is the **canonical** public Mode B path. Stdio remains non-canonical. Mutation
+tools remain disabled (`TOOLS_IS_MUTATION_ENABLED` must not be set true).
+
 ```bash
 # 1) Run local DataHub OSS GMS (operator responsibility; quickstart/compose outside this repo)
 #    GMS expected at http://localhost:8080
 
 # 2) Start official MCP server on HTTP (separate terminal; pin 0.6.0)
-#    Verified server-start command:
 export DATAHUB_GMS_URL=http://localhost:8080
-export DATAHUB_GMS_TOKEN="<local-gms-token-placeholder>"
+# Only when metadata-service auth is enabled on your local GMS:
+# export DATAHUB_GMS_TOKEN="<local-gms-token-placeholder>"
 uvx --from mcp-server-datahub==0.6.0 \
   mcp-server-datahub --transport http
 
 # 3) Export local-only env for the judge harness (never commit tokens; never pass tokens on argv)
 export DATAHUB_LOCAL_MCP_ALLOW=true
 export DATAHUB_GMS_URL=http://localhost:8080
-export DATAHUB_GMS_TOKEN="<local-gms-token-placeholder>"
 # Canonical HTTP endpoint (demo script also defaults this when unset):
 export DATAHUB_LOCAL_MCP_URL=http://127.0.0.1:8000/mcp
+# Optional — only if local GMS metadata-service auth is enabled:
+# export DATAHUB_GMS_TOKEN="<local-gms-token-placeholder>"
 
 ./scripts/datahub-judge-demo.sh --mode=local-oss
 jq . examples/official-mcp-proof/local-oss-live-readonly-validation-summary.json
@@ -199,6 +208,11 @@ Expected on success:
 - `production_activation` = `false`
 - `datahub_writes` = `false`
 - `managed_cloud_oauth` = `false`
+- tokenless stock OSS: `local_token_present` = `false`, `local_token_provenance` = `none`
+- `human_use_authorization` defaults to `NOT_REQUESTED` (token presence ≠ human approval)
+
+Other attempted Mode B BLOCKED conditions (network/setup/empty catalog/no read-only tool)
+exit non-zero (`2`). Only the intentional allow-gate BLOCKED exits `3`.
 
 ### Stdio spawn path (non-canonical)
 

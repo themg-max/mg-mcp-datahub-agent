@@ -75,21 +75,23 @@ official MCP over **HTTP**, it performs exactly one live read-only metadata call
 env -u DATAHUB_LOCAL_MCP_ALLOW ./scripts/datahub-judge-demo.sh --mode=local-oss
 # expected: exit 3, BLOCKED, no MCP request
 
-# Optional live path (operator-owned local stack; placeholders only):
+# Optional live path (operator-owned local stack; see quickstart for full steps):
 # 1) GMS at http://localhost:8080
 # 2) uvx --from mcp-server-datahub==0.6.0 mcp-server-datahub --transport http
 # 3) then:
 # export DATAHUB_LOCAL_MCP_ALLOW=true
 # export DATAHUB_GMS_URL=http://localhost:8080
-# export DATAHUB_GMS_TOKEN="<local-token>"
 # export DATAHUB_LOCAL_MCP_URL=http://127.0.0.1:8000/mcp
+# Stock OSS often has metadata-service auth disabled — DATAHUB_GMS_TOKEN not required then.
+# If metadata-service auth is enabled: export DATAHUB_GMS_TOKEN via env only (never argv/logs).
 # ./scripts/datahub-judge-demo.sh --mode=local-oss
 ```
 
 Committed public-main Mode B proof (`VERIFIED_LOCAL_ONLY`):
 `examples/official-mcp-proof/local-oss-live-readonly-validation-summary.json`
 
-Full guide: [docs/datahub-judge-quickstart.md](docs/datahub-judge-quickstart.md)
+Full Mode B operator guide (tokenless stock OSS, HTTP canonical, stdio non-canonical):
+[docs/datahub-judge-quickstart.md](docs/datahub-judge-quickstart.md)
 Competition index: [docs/competition/datahub-judge-submission-index.md](docs/competition/datahub-judge-submission-index.md)
 
 ## Official-MCP recorded-response contract harness
