@@ -27,6 +27,7 @@ flowchart LR
     D --> E["WorkPacket JSON"]
     E --> F["Human review"]
     F --> G["External execution system"]
+```
 
 The external execution system remains outside this repository’s scope.
 

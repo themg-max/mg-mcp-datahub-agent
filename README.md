@@ -1,6 +1,6 @@
 # MG ContextOps DataHub Agent
 
-A public TypeScript reference implementation that turns synthetic DataHub metadata into governed context and a bounded, human-reviewable work packet.
+A public TypeScript reference implementation that turns DataHub metadata evidence into governed context and bounded, human-reviewable WorkPackets, with a deterministic fixture-first judge path and verified local DataHub OSS integration through the official MCP server.
 
 ## Problem
 AI agents can fail when context is stale, conflicting, untrusted, too broad, or detached from decision authority.
@@ -125,8 +125,9 @@ Details: [docs/datahub-mcp-readonly-demo.md](docs/datahub-mcp-readonly-demo.md)
 See `docs/architecture.md` for the full boundary model.
 
 ## Quickstart
-### Supported platform
+### Supported environment
 - Node.js 20+
+- macOS or Linux with a bash-compatible shell
 
 ### Install
 ```bash
@@ -208,6 +209,7 @@ Input fixture: `fixtures/datahub-context.json`
 Path: `examples/showcase-ecommerce/customer-email-normalization/`
 
 - Input classification: **SYNTHETIC_FIXTURE** (repository fixture contract `showcase-ecommerce`)
+- Not derived from the Mode B PowerBI live entity; live MCP input is not used for this example
 - Non-destructive SQL + schema + offline validation + `generation-proof.json`
 - `consumer_eligibility=PROPOSED`, `human_approval_required=true`
 
@@ -270,7 +272,7 @@ This repository is a focused, public proof-of-concept adapter that demonstrates 
 - AI contribution: Copilot coding agent assisted in edits; human reviewers scoped, approved, and validated the public reference implementation and the no-write, fixture-first demo boundary
 - Validation carried out: `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, Mode A judge demo, Mode B fail-closed gate, offline generated-artifact validation, security scan
 - Public implementation PRs (merged): `#1` initial reference implementation; `#25` recorded-response harness; `#29` public Mode B local-OSS read-only path
-- Current submission packaging PR: see open `docs/datahub-final-publication-reconciliation-v1` PR on this repository
+- Final submission packaging is merged on `main`. Judges should use the public `main` branch and the DataHub competition submission index as the current submission source of truth.
 - Demo video: prepare from [docs/competition/public-demo-notes.md](docs/competition/public-demo-notes.md) (URL added when published)
 
 ## License
