@@ -18,12 +18,12 @@ DataHub is the first adapter target, not the permanent core domain model. Endpoi
 ## Flow from metadata to work packet
 ```mermaid
 flowchart LR
-    A[Fixture or DataHub-shaped input] --> B[DataHubContextAdapter]
-    B --> C[NormalizedContextRecord[]]
-    C --> D[buildWorkPacket]
-    D --> E[WorkPacket JSON]
-    E --> F[Human review]
-    F --> G[External execution system]
+    A["Fixture or DataHub source"] --> B["DataHubContextAdapter"]
+    B --> C["NormalizedContextRecord[]"]
+    C --> D["buildWorkPacket(...)"]
+    D --> E["WorkPacket JSON"]
+    E --> F["Human review"]
+    F --> G["External execution system"]
 ```
 
 The external execution system remains outside this repository’s scope.
