@@ -16,6 +16,9 @@ DataHub is the first adapter target, not the permanent core domain model. Endpoi
 - `WorkPacket`: bounded proposal with approval requirements.
 
 ## Flow from metadata to work packet
+
+The architecture deliberately separates **context retrieval** from **execution authority**.
+
 ```mermaid
 flowchart LR
     A["Fixture or DataHub source"] --> B["DataHubContextAdapter"]
@@ -24,7 +27,6 @@ flowchart LR
     D --> E["WorkPacket JSON"]
     E --> F["Human review"]
     F --> G["External execution system"]
-```
 
 The external execution system remains outside this repository’s scope.
 
