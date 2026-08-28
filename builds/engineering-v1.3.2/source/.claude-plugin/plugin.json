@@ -1,0 +1,18 @@
+{
+  "name": "engineering",
+  "version": "1.3.2",
+  "description": "Governed engineering support layer for The Miliare Group — authority-aware routing across Claude/Cowork, OL3, terminal, and bounded coding workers, with propose-only write posture, least-privilege cloud and Workspace gates, exact-path repository governance, bounded delegation packets, and durable proof. Derived from the Anthropic engineering plugin.",
+  "author": {
+    "name": "The Miliare Group"
+  },
+  "keywords": [
+    "engineering",
+    "governance",
+    "code-review",
+    "pull-request",
+    "incident-response",
+    "architecture",
+    "deployment",
+    "least-privilege"
+  ]
+}
